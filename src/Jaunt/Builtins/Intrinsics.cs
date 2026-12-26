@@ -201,11 +201,24 @@ internal sealed class JsGlobalObject : JsObject
     }
 
     public override bool GetOwnProperty(in PropertyKey key, out PropertyDescriptor desc) { Ensure(key); return base.GetOwnProperty(key, out desc); }
-    public override bool DefineOwnProperty(in PropertyKey key, in PropertyDescriptor desc) { Ensure(key); return base.DefineOwnProperty(key, desc); }
+    public override bool DefineOwnProperty(in PropertyKey key, in PropertyDescriptor desc)
+    {
+        Ensure(key);
+        bool result = base.DefineOwnProperty(key, desc);
+        // Adding a property may compact the global dictionary, shifting slots cached by global ICs.
+        Realm.GlobalVersion++;
+        return result;
+    }
     public override bool HasProperty(in PropertyKey key) { Ensure(key); return base.HasProperty(key); }
     public override JsValue Get(in PropertyKey key, JsValue receiver) { Ensure(key); return base.Get(key, receiver); }
     public override bool Set(in PropertyKey key, JsValue value, JsValue receiver) { Ensure(key); return base.Set(key, value, receiver); }
-    public override bool Delete(in PropertyKey key) { Ensure(key); return base.Delete(key); }
+    public override bool Delete(in PropertyKey key)
+    {
+        Ensure(key);
+        bool result = base.Delete(key);
+        if (result) Realm.GlobalVersion++;
+        return result;
+    }
     public override void OwnPropertyKeys(List<PropertyKey> keys) { Realm.EnsureAllGroups(); base.OwnPropertyKeys(keys); }
 }
 

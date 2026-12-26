@@ -821,7 +821,11 @@ internal sealed partial class Realm
         return c;
     }
 
-    public void DefineGlobal(string name, JsValue value) => GlobalObject.DefineHidden(name, value);
+    public void DefineGlobal(string name, JsValue value)
+    {
+        GlobalObject.DefineHidden(name, value);
+        GlobalVersion++;
+    }
 
     public JsArray NewArray(int capacity = 0) => new(this, capacity);
 

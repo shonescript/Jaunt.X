@@ -107,6 +107,20 @@ public sealed class JsModule
     internal JsModule(ScriptTemplate template) => Template = template;
     /// <summary>Source name given at compile time.</summary>
     public string SourceName => Template.SourceName;
+    /// <summary>Static module requests, including their import attributes, in source order.</summary>
+    public IReadOnlyList<JsModuleRequest> RequestedModuleRequests
+    {
+        get
+        {
+            var list = new List<JsModuleRequest>();
+            foreach (var key in Template.Module!.RequestedModules)
+            {
+                var request = JsCompiler.SplitRequestKey(key);
+                list.Add(new JsModuleRequest(request.Specifier, request.Attributes));
+            }
+            return list;
+        }
+    }
     /// <summary>Module specifiers requested by static imports/re-exports, in source order.</summary>
     public IReadOnlyList<string> RequestedModules
     {
@@ -138,6 +152,21 @@ public sealed class JsModule
     public bool HasTopLevelAwait => Template.Module!.HasTopLevelAwait;
     /// <summary>Human readable bytecode listing (diagnostics only; format is not stable).</summary>
     public string Disassemble() => Template.Body.Disassemble();
+}
+
+/// <summary>A static module request and its import attributes.</summary>
+public sealed class JsModuleRequest
+{
+    /// <summary>Module specifier requested by the import or re-export.</summary>
+    public string Specifier { get; }
+    /// <summary>Import attributes associated with the request.</summary>
+    public IReadOnlyDictionary<string, string> Attributes { get; }
+
+    internal JsModuleRequest(string specifier, Dictionary<string, string> attributes)
+    {
+        Specifier = specifier;
+        Attributes = new System.Collections.ObjectModel.ReadOnlyDictionary<string, string>(attributes);
+    }
 }
 
 /// <summary>Stateless compiler entry point. Thread-safe.</summary>

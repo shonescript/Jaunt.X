@@ -603,7 +603,7 @@ internal sealed partial class CodeGen
         int argStart = _fb.NextReg;
         int a0 = Temp();
         _fb.Emit(Op.GetTemplateObject, a0, _fb.AddObject(site), _fb.NewIc());
-        foreach (var x in tt.Quasi.Expressions) Expr(x, Temp());
+        Arguments(tt.Quasi.Expressions);
         _fb.Position(tt);
         _fb.Emit(tail ? Op.TailCall : Op.Call, d, fn, thisR, argStart, argc);
         ResetTo(Math.Max(m, d + 1));
