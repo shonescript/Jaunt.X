@@ -385,6 +385,22 @@ internal sealed partial class CodeGen
                 _fb.Mark(end);
                 return d;
             }
+            case CallExpression { UserData: ConditionalExpression conditional }: return Expr(conditional, dst);
+            case CallExpression { UserData: SwitchStatement match }:
+            {
+                int result = Temp();
+                Switch(match, null, result);
+                return result;
+            }
+            case CallExpression { UserData: Statement loop }:
+            {
+                // The projection and source may still read the assignment destination.
+                int array = Temp();
+                _fb.Emit(Op.NewArray, array, 0);
+                if (loop is ForInStatement fin) ForIn(fin, null, array);
+                else ForOf((ForOfStatement)loop, null, array);
+                return array;
+            }
             case CallExpression call: return Call(call, dst);
             case NewExpression ne: return New(ne, dst);
             case MemberExpression me: return Member(me, dst);
@@ -966,6 +982,7 @@ internal sealed partial class CodeGen
     /// </summary>
     private int CallAssignmentTarget(CallExpression call, int dst)
     {
+        if (call.UserData != null) throw new CompileError("SyntaxError", "Invalid assignment to a formula.", call);
         int m = Mark;
         Expr(call);
         _fb.Emit(Op.ThrowRefError, _fb.Const("Invalid left-hand side in assignment"));
@@ -1610,7 +1627,7 @@ internal sealed partial class CodeGen
         LogicalExpression => false,
         BinaryExpression => true,
         UnaryExpression u when u is not UpdateExpression => u.Operator != Operator.Delete,
-        CallExpression or NewExpression or MemberExpression => true,
+        CallExpression { UserData: null } or NewExpression or MemberExpression => true,
         ConditionalExpression c => WritesDestinationLast(c.Consequent) && WritesDestinationLast(c.Alternate),
         _ => false,
     };

@@ -75,7 +75,16 @@ internal static class RootInputExtensions
         try
         {
             var parser = new Parser(new ParserOptions { EcmaVersion = EcmaVersion.Latest });
-            var parsed = parser.ParseScript("(" + s + "\n)", "<root>", false);
+            string wrapped = "(" + s + "\n)";
+            Program parsed;
+            try { parsed = parser.ParseScript(wrapped, "<root>", false); }
+            catch (ParseErrorException) when (TryFirstSignificantChar(s, out char first) && first is '{' or '[')
+            {
+                // Only inspect the shape here. Equal-width operands keep __proto__ ranges valid in the original text.
+                var formulas = FormulaExpressions.TryRewrite(wrapped, isModule: false);
+                if (formulas == null) return false;
+                parsed = parser.ParseScript(formulas.Source, "<root>", false);
+            }
             Expression? found = null;
             foreach (var statement in parsed.Body)
             {

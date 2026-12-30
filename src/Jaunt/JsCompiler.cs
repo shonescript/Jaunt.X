@@ -341,6 +341,7 @@ public static class JsCompiler
         [ThreadStatic] private static ParseSession?[]? s_cache;
 
         public readonly Parser Parser;
+        public FormulaExpressions? Formulas;
         private readonly int _slot;
         private bool _inUse;
         public int Tokens, Nodes;
@@ -372,6 +373,7 @@ public static class JsCompiler
                     if ((Nodes & 1023) == 0) CheckBudget(_name, _deadline, _ct, _vm);
                     if (++Nodes > _maxNodes)
                         throw new JsCompileException("TooManyNodes", $"Source exceeds the AST node budget of {_maxNodes}.", _name, 0, 0);
+                    if (Formulas != null && n is CallExpression call) Formulas.Bind(call);
                 },
             });
         }
@@ -402,6 +404,7 @@ public static class JsCompiler
         {
             _inUse = false;
             _ct = default;
+            Formulas = null;
             _vm = null;   // the session is cached per thread: it must not keep the last engine's VM (and realm) alive
             _name = "";
             // a parser that just handled a huge source keeps a large string pool: let it go instead of caching it
@@ -467,12 +470,27 @@ public static class JsCompiler
             : (false, false, false, true, options.EnableDecorators), parseSource.Length);
         session.Begin(name, options.MaxNodes, deadline, ct, vm);
         var parser = session.Parser;
+        Program Parse(string text) => isModule
+            ? parser.ParseModule(text, name)
+            : parser.ParseScript(text, name, strict: options.Strict || forceStrict);
         Program program;
         try
         {
-            program = isModule
-                ? parser.ParseModule(parseSource, name)
-                : parser.ParseScript(parseSource, name, strict: options.Strict || forceStrict);
+            try { program = Parse(parseSource); }
+            catch (ParseErrorException)
+            {
+                // Valid JavaScript always wins. The retry uses the same parser options, offsets and deadline.
+                var formulas = FormulaExpressions.TryRewrite(parseSource, isModule, options, () => ParseSession.CheckBudget(name, deadline, ct, vm));
+                if (formulas == null) throw;
+                session.Begin(name, options.MaxNodes, deadline, ct, vm);
+                session.Formulas = formulas;
+                program = Parse(formulas.Source);
+                if (!formulas.AllBound) throw;
+            }
+        }
+        catch (CompileError ce)
+        {
+            throw CompileException(ce, name, sourceMap);
         }
         catch (ParseErrorException pe)
         {

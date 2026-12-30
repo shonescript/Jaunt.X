@@ -1,5 +1,5 @@
 # Jaunt 扩展语法
-Jaunt 支持 JSON/JSON5/JSONL/DocNode 根输入和可选的 TypeScript 编译期语法擦除。
+Jaunt 支持公式化表达式、JSON/JSON5/JSONL/DocNode 根输入和可选的 TypeScript 编译期语法擦除。
 
 ## 扩展目标
 
@@ -9,11 +9,49 @@ Jaunt 保持为 JavaScript、JSON 和 JSON5 的严格超集：这些格式的输
 
 ## 扩展主要内容
 
+- 用 `if`、`else`、`switch` 和 `for` 表达式计算条件结果、匹配值和数组。
 - 支持 JSON/JSON5、JSONL 和 DOCNODE 根输入；增加实验性 Wasm 支持和 Intl 回归覆盖。
 - 支持 Stage 3 装饰器语法（可通过 `EnableDecorators` 关闭），改进抛出值诊断并补充相关回归。
 - 支持由宿主异步解析动态导入。
 - 修复大数调用非十进制 `toString(radix)` 时的格式化。
 - 在编译期兼容 TypeScript 语法。
+
+## 公式化表达式
+
+公式在括号内用分号分隔各部分，可以嵌套，也可以用在赋值、函数参数、返回值和文档字段中。条件、匹配项、结果和循环数据源都可以是表达式。逗号运算符需要加括号，例如 `if(ready; (log(), value); 0)`。普通 JavaScript 控制流语句沿用原有语法。
+
+### 条件
+
+条件按 JavaScript 的真假规则求值一次，只计算选中的分支。缺省分支返回 `undefined`。
+
+```js
+const b = 3 > 2;
+if(b; 10; 5)       // 10
+if(!b; 10)         // undefined
+else(!b; 2 * 5)    // 10
+```
+
+### 匹配
+
+`switch` 只计算一次待匹配的值，按顺序用 `===` 比较各匹配项，命中后只计算对应结果。单独的 `_` 表示默认分支，最多出现一次。无匹配且没有默认分支时返回 `undefined`。
+
+```js
+const x = 2, base = 1;
+switch(x; 1: 5; _: 10)                       // 10
+switch(x; base: 5; base + 1: x * 3; _: 10)  // 6
+```
+
+### 循环
+
+`in` 遍历可枚举字符串属性名，`of` 遍历可迭代对象的值。数据源只求值一次，每轮计算分号后的表达式，按顺序把结果放进新数组。省略 `const` 时仍会创建每轮独立的只读绑定，外层同名变量保持不变。需要修改循环变量时可显式使用 `let`。
+
+```js
+const obj = { 1: 'a', 3: 'b' }, array = [1, 2, 3];
+for(const p in obj; 2*p)                       // [2, 6]
+for(x of array; 2*x)                           // [2, 4, 6]
+for(x of array; if(x % 2; x * 10; x))         // [10, 2, 30]
+for(p in obj; switch(obj[p]; 'a': 1; _: 0))   // [1, 0]
+```
 
 ## JSON 对象与数组
 可以把 JSON 数据直接放在表达式中。下面两个对象的字段和值相同。

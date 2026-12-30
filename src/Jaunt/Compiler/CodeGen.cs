@@ -623,6 +623,7 @@ internal sealed partial class CodeGen
     /// <summary>Returns the value of an expression, marking calls in tail position (conditional / logical / comma operands).</summary>
     private void EmitTailReturn(Expression e)
     {
+        if (e is CallExpression { UserData: ConditionalExpression conditional }) e = conditional;
         int m = Mark;
         switch (e)
         {
@@ -662,7 +663,7 @@ internal sealed partial class CodeGen
             case ParenthesizedExpression pe:
                 EmitTailReturn(pe.Expression);
                 return;
-            case CallExpression { Optional: false } call when call.Callee is not Super and not ChainExpression:
+            case CallExpression { Optional: false, UserData: null } call when call.Callee is not Super and not ChainExpression:
             case TaggedTemplateExpression:
             {
                 _tailCall = true;
@@ -1155,7 +1156,7 @@ internal sealed partial class CodeGen
         ExitScope(scope, m);
     }
 
-    private void ForIn(ForInStatement f, List<string>? labels)
+    private void ForIn(ForInStatement f, List<string>? labels, int array = -1)
     {
         _fb.Position(f);
         int m = Mark;
@@ -1185,16 +1186,7 @@ internal sealed partial class CodeGen
             _envDepth++;
             _control.Add(new ControlEntry { Kind = EntryKind.Env });
         }
-        if (f.Left is VariableDeclaration { Kind: VariableDeclarationKind.Using or VariableDeclarationKind.AwaitUsing } uvd)
-        {
-            // for (using x of ...): each iteration's value is disposed at the end of that iteration
-            UsingLoopBody(f.Left, f.Body, val, uvd.Kind == VariableDeclarationKind.AwaitUsing);
-        }
-        else
-        {
-            BindForTarget(f.Left, val);
-            Statement(f.Body);
-        }
+        ForBody(f.Left, f.Body, val, array);
         if (outer != null && outer.HasEnv)
         {
             _fb.Emit(Op.PopEnv);
@@ -1220,7 +1212,30 @@ internal sealed partial class CodeGen
         else BindPattern(left, val, PatternMode.Assign);
     }
 
-    private void ForOf(ForOfStatement f, List<string>? labels)
+    private void ForBody(Node left, Statement body, int val, int array)
+    {
+        if (left is VariableDeclaration { Kind: VariableDeclarationKind.Using or VariableDeclarationKind.AwaitUsing } uvd)
+        {
+            UsingLoopBody(left, body, val, uvd.Kind == VariableDeclarationKind.AwaitUsing);
+            return;
+        }
+        // Captured bindings get a fresh environment. Registers reused by destructuring defaults
+        // must likewise start uninitialized on every iteration of a projection.
+        if (array >= 0 && left is VariableDeclaration vd && vd.Declarations[0].Id is DestructuringPattern)
+            foreach (var b in _scope.Ordered)
+                if (!b.Captured && b.NeedsTdz) _fb.Emit(Op.LoadEmpty, b.Register);
+        BindForTarget(left, val);
+        if (array < 0) Statement(body);
+        else
+        {
+            int m = Mark;
+            int value = Expr(((ExpressionStatement)body).Expression);
+            _fb.Emit(Op.ArrayPush, array, value);
+            ResetTo(m);
+        }
+    }
+
+    private void ForOf(ForOfStatement f, List<string>? labels, int array = -1)
     {
         _fb.Position(f);
         int m = Mark;
@@ -1244,16 +1259,7 @@ internal sealed partial class CodeGen
             _envDepth++;
             _control.Add(new ControlEntry { Kind = EntryKind.Env });
         }
-        if (f.Left is VariableDeclaration { Kind: VariableDeclarationKind.Using or VariableDeclarationKind.AwaitUsing } uvd)
-        {
-            // for (using x of ...): each iteration's value is disposed at the end of that iteration
-            UsingLoopBody(f.Left, f.Body, val, uvd.Kind == VariableDeclarationKind.AwaitUsing);
-        }
-        else
-        {
-            BindForTarget(f.Left, val);
-            Statement(f.Body);
-        }
+        ForBody(f.Left, f.Body, val, array);
         if (outer != null && outer.HasEnv)
         {
             _fb.Emit(Op.PopEnv);
@@ -1277,7 +1283,7 @@ internal sealed partial class CodeGen
         ResetTo(m);
     }
 
-    private void Switch(SwitchStatement sw, List<string>? labels)
+    private void Switch(SwitchStatement sw, List<string>? labels, int result = -1)
     {
         _fb.Position(sw);
         int m = Mark;
@@ -1306,13 +1312,25 @@ internal sealed partial class CodeGen
             _fb.JumpIf(Op.JmpTrue, cmp, caseLabels[i]);
             ResetTo(mm);
         }
+        if (result >= 0 && defaultIdx < 0) _fb.Emit(Op.LoadUndef, result);
         _fb.Jump(defaultIdx >= 0 ? caseLabels[defaultIdx] : end);
         _control.Add(new ControlEntry { Kind = EntryKind.Break, Labels = labels, Label = end, IsLoop = true });
         // a switch is a valid unlabeled break target but not a continue target
         for (int i = 0; i < sw.Cases.Count; i++)
         {
             _fb.Mark(caseLabels[i]);
-            foreach (var st in sw.Cases[i].Consequent) Statement(st);
+            if (result < 0)
+            {
+                foreach (var st in sw.Cases[i].Consequent) Statement(st);
+            }
+            else
+            {
+                // A match yields exactly one arm, without statement fall-through.
+                int mm = Mark;
+                Expr(((ExpressionStatement)sw.Cases[i].Consequent[0]).Expression, result);
+                _fb.Jump(end);
+                ResetTo(mm);
+            }
         }
         _control.RemoveAt(_control.Count - 1);
         _fb.Mark(end);

@@ -1083,7 +1083,7 @@ internal sealed class ScopeAnalyzer
         Leave();
     }
 
-    private void VisitForInOf(Statement node, Node left, Expression right, Statement body)
+    private void VisitForInOf(Statement node, Node left, Expression right, Statement body, bool projection = false)
     {
         bool lexical = left is VariableDeclaration { Kind: not VariableDeclarationKind.Var };
         if (lexical)
@@ -1095,8 +1095,9 @@ internal sealed class ScopeAnalyzer
                 foreach (var id in PatternIdentifiers(d.Id))
                     DeclareLex(s, id.Name, vd.Kind == VariableDeclarationKind.Let ? BindingKind.Let : BindingKind.Const, int.MaxValue, id);
             VisitExpression(right);
-            // bindings are initialized before each body execution
-            foreach (var b in s.Ordered) b.DeclEnd = 0;
+            // A projection's destructuring defaults may read a later, still uninitialized binding.
+            int initialized = projection ? vd.Declarations[0].Id.End : 0;
+            foreach (var b in s.Ordered) b.DeclEnd = initialized;
             foreach (var d in vd.Declarations) VisitPattern(d.Id, isDeclaration: true);
             VisitStatement(body);
             PopScope();
@@ -1294,6 +1295,10 @@ internal sealed class ScopeAnalyzer
                 VisitExpression(ae.Right);
                 break;
             case ConditionalExpression c: VisitExpression(c.Test); VisitExpression(c.Consequent); VisitExpression(c.Alternate); break;
+            case CallExpression { UserData: ConditionalExpression conditional }: VisitExpression(conditional); break;
+            case CallExpression { UserData: SwitchStatement match }: VisitStatement(match); break;
+            case CallExpression { UserData: ForInStatement fin }: VisitForInOf(fin, fin.Left, fin.Right, fin.Body, projection: true); break;
+            case CallExpression { UserData: ForOfStatement fof }: VisitForInOf(fof, fof.Left, fof.Right, fof.Body, projection: true); break;
             case CallExpression call:
                 if (call.Callee is Identifier { Name: "eval" } && !call.Optional) MarkEvalSite();
                 MarkNotRead(call.Callee);

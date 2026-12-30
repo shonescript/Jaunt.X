@@ -20,7 +20,7 @@ internal readonly record struct TypeScriptToken(TypeScriptTokenKind Kind, int St
     public bool Is(string source, string text) => Text(source).SequenceEqual(text);
 }
 
-/// <summary>Finds raw token boundaries for type erasure, not syntax validation. Acornima parses the result.</summary>
+/// <summary>Finds raw token boundaries for type erasure and formula syntax. Acornima parses the result.</summary>
 internal sealed class TypeScriptTokenReader
 {
     private enum GroupKind : byte
@@ -30,7 +30,7 @@ internal sealed class TypeScriptTokenReader
     }
 
     private readonly record struct Group(GroupKind Kind, bool OldAwait = false, bool OldYield = false,
-        bool AsyncParameters = false, bool FunctionParameters = false, int OpenToken = -1);
+        bool AsyncParameters = false, bool FunctionParameters = false, int OpenToken = -1, int Semicolons = 0);
     private readonly record struct Body(int Depth, bool Class, bool Declaration, bool Async, bool Generator = false,
         bool ParametersClosed = false, bool Interface = false);
     private readonly record struct Angle(int Depth, bool Prefix);
@@ -471,7 +471,9 @@ internal sealed class TypeScriptTokenReader
                 _restrictedStatementTokens = word is "debugger" ? 1 : 2;
                 _canStartExpression = false;
                 break;
-            case "of" when Top == GroupKind.For && !_canStartExpression:
+            // In "for (const of of ...)" only the second "of" introduces the source expression.
+            case "of" when Top == GroupKind.For && !_canStartExpression
+                && !(before is "const" or "let" or "var" && _tokens.Count >= 2 && _tokens[^2].Is(_source, "(")):
                 _canStartExpression = true;
                 break;
             case "as" or "satisfies" when !_canStartExpression && !lineBreak:
@@ -520,14 +522,18 @@ internal sealed class TypeScriptTokenReader
                 break;
             case ")":
                 var top = Top;
+                bool control = top is GroupKind.Control or GroupKind.For;
                 if (top is GroupKind.Parens or GroupKind.Control or GroupKind.For)
                 {
                     var group = Pop();
+                    // A slash following a formula is division. A normal for header has zero or two semicolons.
+                    if (top == GroupKind.Control && group.Semicolons > 0 || top == GroupKind.For && group.Semicolons == 1)
+                        control = false;
                     if (group.AsyncParameters) _asyncParametersDepth = _groups.Count;
                     if (group.FunctionParameters && _bodies.Count > 0 && _bodies[^1].Depth == _groups.Count)
                         _bodies[^1] = _bodies[^1] with { ParametersClosed = true };
                 }
-                _canStartExpression = _statementStart = top is GroupKind.Control or GroupKind.For;
+                _canStartExpression = _statementStart = control;
                 break;
             case "[": _groups.Add(new(GroupKind.Bracket, OpenToken: _tokens.Count)); break;
             case "]":
@@ -622,6 +628,8 @@ internal sealed class TypeScriptTokenReader
             case ";": case ",": case "=":
                 if (text is ";")
                 {
+                    if (Top is GroupKind.Control or GroupKind.For)
+                        _groups[^1] = _groups[^1] with { Semicolons = _groups[^1].Semicolons + 1 };
                     _statementStart = StatementLevel;
                     while (_angles.Count > 0 && _angles[^1].Depth >= depth) _angles.RemoveAt(_angles.Count - 1);
                     while (_bodies.Count > 0 && _bodies[^1].Depth >= depth) _bodies.RemoveAt(_bodies.Count - 1);
@@ -629,7 +637,8 @@ internal sealed class TypeScriptTokenReader
                     _restrictedStatementTokens = 0;
                 }
                 if (_asyncParametersDepth >= depth && (_angles.Count == 0 || _angles[^1].Depth < depth)) _asyncParametersDepth = -1;
-                if (_asyncArrowDepth >= depth) _asyncArrowDepth = -1;
+                // Assignment can be the concise body of an async arrow. Its RHS still allows await.
+                if (text is not "=" && _asyncArrowDepth >= depth) _asyncArrowDepth = -1;
                 if (_assertionDepth >= depth) _assertionDepth = -1;
                 break;
             case "/": case "/=": case "+": case "-": case "%": case "==": case "===": case "!=": case "!==":

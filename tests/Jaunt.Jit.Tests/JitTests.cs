@@ -89,6 +89,18 @@ public class JitTests
         Assert.Equal(4950, engine.Invoke(fn, JsValue.From(100)).AsNumber());
     }
 
+    [Theory]
+    [InlineData(JsJitMode.BaselineOnly)]
+    [InlineData(JsJitMode.Optimizing)]
+    public void FormulaExpressionsMatchInterpreter(JsJitMode mode)
+        => AssertMatchesInterpreter("""
+            function project(obj) {
+                const values = for(p in obj; obj[p]);
+                return for(x of values; switch(x; 0: 10; _: if(x > 0; x * 2; -x))).join();
+            }
+            project({a: 0, b: 3, c: -4})
+            """, mode);
+
     // ------------------------------------------------------------------ 2. Int32 overflow, -0, NaN & Bitwise Precision
 
     [Theory]
